@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { GeminiService } from "../services/geminiService";
 
 export function useLogoGenerator(geminiService: GeminiService) {
@@ -9,6 +9,12 @@ export function useLogoGenerator(geminiService: GeminiService) {
 	const [refinementPrompt, setRefinementPrompt] = useState("");
 	const [isRefining, setIsRefining] = useState(false);
 	const [svgUrl, setSvgUrl] = useState<string | null>(null);
+
+	// Log when service changes to verify we're using the latest one
+	useEffect(() => {
+		const modelName = geminiService.getModelName();
+		console.log(`[useLogoGenerator] Service updated - Current model: ${modelName}`);
+	}, [geminiService]);
 
 	useEffect(() => {
 		if (currentSVG) {
@@ -21,8 +27,11 @@ export function useLogoGenerator(geminiService: GeminiService) {
 		}
 	}, [currentSVG]);
 
-	const generate = async () => {
+	const generate = useCallback(async () => {
 		if (!prompt.trim() || isGenerating) return;
+		const currentModel = geminiService.getModelName();
+		console.log(`[useLogoGenerator] generate() called - Using model: ${currentModel}`);
+
 		setIsGenerating(true);
 		setError(null);
 		setCurrentSVG(null);
@@ -35,10 +44,13 @@ export function useLogoGenerator(geminiService: GeminiService) {
 		} finally {
 			setIsGenerating(false);
 		}
-	};
+	}, [geminiService, prompt, isGenerating]);
 
-	const refine = async () => {
+	const refine = useCallback(async () => {
 		if (!refinementPrompt.trim() || !currentSVG || isRefining) return;
+		const currentModel = geminiService.getModelName();
+		console.log(`[useLogoGenerator] refine() called - Using model: ${currentModel}`);
+
 		setIsRefining(true);
 		setError(null);
 
@@ -54,7 +66,7 @@ export function useLogoGenerator(geminiService: GeminiService) {
 		} finally {
 			setIsRefining(false);
 		}
-	};
+	}, [geminiService, refinementPrompt, currentSVG, isRefining]);
 
 	const clear = () => {
 		setCurrentSVG(null);

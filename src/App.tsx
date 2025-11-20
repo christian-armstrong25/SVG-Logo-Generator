@@ -7,14 +7,13 @@ import { GeminiConfig } from "./services/geminiService";
 const DEFAULT_CONFIG: GeminiConfig = {
 	apiKey: import.meta.env.VITE_GEMINI_API_KEY || "",
 	modelName: "gemini-2.5-flash",
-	temperature: 1.0,
+	temperature: 1.3, // Higher default for creative logo generation
 	maxTokens: 2048,
 	thinkingLevel: "high",
 };
 
 function App() {
-	const { config, setConfig, availableModels, setAvailableModels, service } =
-		useGeminiService(DEFAULT_CONFIG);
+	const { config, setConfig, service } = useGeminiService(DEFAULT_CONFIG);
 
 	return (
 		<div className="min-h-screen bg-gradient-to-br from-indigo-50 via-purple-50 to-pink-50 relative overflow-hidden">
@@ -27,18 +26,13 @@ function App() {
 
 			<div className="relative max-w-7xl mx-auto px-6 py-8">
 				{service ? (
-					<LogoGenerator geminiService={service} />
+					<LogoGenerator key={service.getModelName()} geminiService={service} />
 				) : (
 					<ApiKeyRequired />
 				)}
 
 				<div className="mt-12">
-					<ConfigPanel
-						onConfigUpdate={setConfig}
-						currentConfig={config}
-						availableModels={availableModels}
-						onModelsFetched={setAvailableModels}
-					/>
+					<ConfigPanel onConfigUpdate={setConfig} currentConfig={config} />
 				</div>
 			</div>
 		</div>

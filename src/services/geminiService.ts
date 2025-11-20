@@ -1,4 +1,9 @@
-import { GoogleGenerativeAI } from "@google/generative-ai";
+import { BaseOutputParser } from "@langchain/core/output_parsers";
+import {
+	ChatPromptTemplate,
+	HumanMessagePromptTemplate,
+	SystemMessagePromptTemplate,
+} from "@langchain/core/prompts";
 import { ChatGoogleGenerativeAI } from "@langchain/google-genai";
 import {
 	extractSVGFromResponse,
@@ -20,44 +25,149 @@ export interface ChatMessage {
 
 type LangChainMessage = [string, string];
 
-// Prompt templates for logo generation
-const createLogoGenerationPrompt = (description: string): string =>
-	`You are an expert SVG logo designer. Create a professional SVG logo based on: "${description}"
+// Custom SVG Output Parser using LangChain BaseOutputParser
+class SVGOutputParser extends BaseOutputParser<string> {
+	lc_namespace = ["svg", "output", "parser"];
 
-DESIGN PRINCIPLES:
-- Simplicity: Clean and recognizable at any size
-- Scalability: Use vector shapes and paths
-- Balance: Center design within viewBox
-- Color: Use vibrant, professional colors with gradients
-- Typography: Simple, bold fonts if needed
+	getFormatInstructions(): string {
+		return `Your response must be ONLY valid SVG code. Requirements:
+- Start immediately with <svg (no leading text)
+- End with </svg> (no trailing text)
+- No markdown code blocks (no \`\`\`)
+- No explanations, comments, or additional text
+- No XML declaration
+- Valid, complete SVG that can be directly rendered`;
+	}
 
-TECHNICAL REQUIREMENTS:
-- Use viewBox="0 0 200 200"
-- Center all elements
-- Use SVG paths, shapes, and groups
-- Apply fills, strokes, and gradients
-- Keep code clean and well-formatted
+	async parse(text: string): Promise<string> {
+		return extractSVGFromResponse(text);
+	}
+}
 
-OUTPUT: Return ONLY the complete SVG code. No explanations, markdown, or code block markers.
-Start with <svg and end with </svg>.`;
+// Helper function to check if an error is a rate limit (429) error
+function isRateLimitError(error: unknown): boolean {
+	if (!error) return false;
 
-const createLogoRefinementPrompt = (
-	currentSVG: string,
-	refinementRequest: string
-): string =>
-	`You are an expert SVG logo designer. Refine this logo based on: "${refinementRequest}"
+	const errorMessage = error instanceof Error ? error.message : String(error);
+	const errorObj = error as {
+		status?: number;
+		statusCode?: number;
+		code?: number;
+		response?: { status?: number; statusCode?: number };
+	};
 
-CURRENT LOGO:
-${currentSVG}
+	const errorStatus =
+		errorObj?.status || errorObj?.statusCode || errorObj?.code;
+	const responseStatus =
+		errorObj?.response?.status || errorObj?.response?.statusCode;
 
-INSTRUCTIONS:
-- Apply requested modifications while maintaining core identity
-- Keep same viewBox unless size change requested
-- Maintain professional design principles
-- Preserve or improve color schemes and gradients
+	return (
+		errorStatus === 429 ||
+		responseStatus === 429 ||
+		errorMessage.includes("429") ||
+		errorMessage.includes("Too Many Requests") ||
+		errorMessage.includes("rate limit") ||
+		errorMessage.includes("quota") ||
+		errorMessage.includes("RESOURCE_EXHAUSTED")
+	);
+}
 
-OUTPUT: Return ONLY the complete refined SVG code. No explanations or markdown.
-Start with <svg and end with </svg>.`;
+// Few-shot examples - simple, clear, well-structured logos that demonstrate best practices
+const fewShotExamples = [
+	{
+		input: "A modern tech company logo with a geometric shape",
+		output: `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="g1" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#6366f1" />
+      <stop offset="100%" stop-color="#8b5cf6" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(100, 100)">
+    <rect x="-35" y="-35" width="70" height="70" rx="8" fill="url(#g1)" />
+    <circle cx="0" cy="0" r="12" fill="white" />
+  </g>
+</svg>`,
+	},
+	{
+		input: "A simple leaf logo for a nature brand",
+		output: `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="g2" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#10b981" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(100, 100)">
+    <path d="M 0,-45 Q -25,-20 -25,10 Q -25,35 0,45 Q 25,35 25,10 Q 25,-20 0,-45 Z" fill="url(#g2)" />
+  </g>
+</svg>`,
+	},
+	{
+		input: "A bold letter M logo",
+		output: `<svg viewBox="0 0 200 200" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="g3" x1="0%" y1="0%" x2="100%" y2="0%">
+      <stop offset="0%" stop-color="#ef4444" />
+      <stop offset="100%" stop-color="#f97316" />
+    </linearGradient>
+  </defs>
+  <g transform="translate(100, 100)">
+    <path d="M -30,-40 L -30,40 L -10,10 L 10,10 L 30,40 L 30,-40 L 10,-20 L -10,-20 Z" fill="url(#g3)" />
+  </g>
+</svg>`,
+	},
+];
+
+// Create LangChain prompt templates
+const createLogoGenerationPromptTemplate = () => {
+	// Format few-shot examples as a string
+	const fewShotExamplesText = fewShotExamples
+		.map((example) => `Input: "${example.input}"\nOutput:\n${example.output}`)
+		.join("\n\n---\n\n");
+
+	// Simple, clear system message - direct and actionable
+	const systemTemplate = SystemMessagePromptTemplate.fromTemplate(
+		`Create simple, clean SVG logos. Rules:
+
+1. viewBox="0 0 200 200"
+2. Center with <g transform="translate(100, 100)">
+3. Simple modern design
+5. Bold colors, recognizable at small size
+6. Return ONLY SVG code, no text before or after
+
+Examples:
+${fewShotExamplesText}`
+	);
+
+	// Human message template
+	const humanTemplate = HumanMessagePromptTemplate.fromTemplate(
+		`Create a logo: {description}`
+	);
+
+	// Combine into final prompt template
+	return ChatPromptTemplate.fromMessages([systemTemplate, humanTemplate]);
+};
+
+const createLogoRefinementPromptTemplate = () => {
+	// Simple refinement system message
+	const systemTemplate = SystemMessagePromptTemplate.fromTemplate(
+		`You refine SVG logos. Keep the same structure and viewBox. Make only the requested changes. Return ONLY the SVG code.`
+	);
+
+	// Human message template with current SVG and refinement request
+	const humanTemplate = HumanMessagePromptTemplate.fromTemplate(
+		`Current logo:
+{currentSVG}
+
+Request: {refinementRequest}
+
+Return the updated SVG:`
+	);
+
+	// Combine into final prompt template
+	return ChatPromptTemplate.fromMessages([systemTemplate, humanTemplate]);
+};
 
 export class GeminiService {
 	private model: ChatGoogleGenerativeAI;
@@ -66,17 +176,40 @@ export class GeminiService {
 	private maxTokens: number;
 	private apiKey: string;
 	private chatHistory: ChatMessage[] = [];
+	private logoGenerationPrompt: ChatPromptTemplate;
+	private logoRefinementPrompt: ChatPromptTemplate;
+	private svgOutputParser: SVGOutputParser;
 
 	constructor(config: GeminiConfig) {
+		console.log(`[GeminiService] Constructor - Received config:`, {
+			modelName: config.modelName,
+			temperature: config.temperature,
+			maxTokens: config.maxTokens,
+			hasApiKey: !!config.apiKey,
+		});
 		this.modelName = config.modelName || "gemini-2.5-flash";
-		this.temperature = config.temperature ?? 1.0;
+		this.temperature = config.temperature ?? 1.3; // Higher default for creative tasks
 		this.maxTokens = config.maxTokens ?? 2048;
 		this.apiKey = config.apiKey;
+		console.log(
+			`[GeminiService] Constructor - Final modelName: ${this.modelName}`,
+			{
+				modelName: this.modelName,
+				temperature: this.temperature,
+				maxTokens: this.maxTokens,
+				hasApiKey: !!this.apiKey,
+			}
+		);
 		this.model = this.createModel();
+		// Initialize LangChain prompt templates
+		this.logoGenerationPrompt = createLogoGenerationPromptTemplate();
+		this.logoRefinementPrompt = createLogoRefinementPromptTemplate();
+		this.svgOutputParser = new SVGOutputParser();
 	}
 
 	private createModel(): ChatGoogleGenerativeAI {
 		const cleanModelName = this.modelName.replace(/^models\//, "");
+		console.log(`[GeminiService] Creating model instance: ${cleanModelName}`);
 		return new ChatGoogleGenerativeAI({
 			model: cleanModelName,
 			temperature: this.temperature,
@@ -93,13 +226,30 @@ export class GeminiService {
 		const cleanModelName = this.modelName.replace(/^models\//, "");
 		const maxOutputTokens = Math.max(this.maxTokens, 32768);
 
-		const model = genAI.getGenerativeModel({
-			model: cleanModelName,
-			generationConfig: {
-				temperature: this.temperature,
-				maxOutputTokens,
-			},
-		});
+		console.log(
+			`[GeminiService] Using direct SDK with model: ${cleanModelName}`
+		);
+
+		let model;
+		try {
+			model = genAI.getGenerativeModel({
+				model: cleanModelName,
+				generationConfig: {
+					temperature: this.temperature,
+					maxOutputTokens,
+				},
+			});
+		} catch (modelError) {
+			console.error(
+				`[GeminiService] Error creating model instance:`,
+				modelError
+			);
+			throw new Error(
+				`Failed to create model "${cleanModelName}". The model may not be available or the name may be incorrect. Error: ${
+					modelError instanceof Error ? modelError.message : String(modelError)
+				}`
+			);
+		}
 
 		const lastMessage = messages[messages.length - 1];
 		if (!lastMessage || lastMessage[0] !== "human") {
@@ -107,92 +257,119 @@ export class GeminiService {
 		}
 
 		let text = "";
-		if (messages.length > 1) {
-			const history = messages.slice(0, -1).map(([role, content]) => ({
-				role: role === "human" ? "user" : "model",
-				parts: [{ text: content }],
-			}));
-			const chat = model.startChat({ history });
-			const result = await chat.sendMessage(lastMessage[1]);
-			text = result.response.text();
-		} else {
-			const result = await model.generateContent(lastMessage[1]);
-			const response = result.response;
+		try {
+			if (messages.length > 1) {
+				const history = messages.slice(0, -1).map(([role, content]) => ({
+					role: role === "human" ? "user" : "model",
+					parts: [{ text: content }],
+				}));
+				const chat = model.startChat({ history });
+				const result = await chat.sendMessage(lastMessage[1]);
+				text = result.response.text();
+			} else {
+				const result = await model.generateContent(lastMessage[1]);
+				const response = result.response;
 
-			// Check for blocking
-			if (
-				response &&
-				typeof response === "object" &&
-				"promptFeedback" in response
-			) {
-				const promptFeedback = (
-					response as { promptFeedback: { blockReason?: string } }
-				).promptFeedback;
-				if (promptFeedback?.blockReason) {
-					throw new Error(
-						`Response was blocked: ${promptFeedback.blockReason}`
-					);
-				}
-			}
-
-			// Check for token limit
-			if (
-				response &&
-				typeof response === "object" &&
-				"candidates" in response
-			) {
-				const candidates = (response as { candidates: unknown[] }).candidates;
-				if (Array.isArray(candidates) && candidates.length > 0) {
-					const firstCandidate = candidates[0];
-					if (
-						firstCandidate &&
-						typeof firstCandidate === "object" &&
-						"finishReason" in firstCandidate
-					) {
-						const finishReason = (firstCandidate as { finishReason: string })
-							.finishReason;
-						if (finishReason === "MAX_TOKENS") {
-							throw new Error(
-								"Response hit the maximum token limit. Please increase maxOutputTokens in the configuration."
-							);
-						}
-					}
-
-					// Extract text from candidate
-					if (
-						firstCandidate &&
-						typeof firstCandidate === "object" &&
-						"content" in firstCandidate
-					) {
-						const content = (
-							firstCandidate as {
-								content: { parts?: Array<{ text?: string }> };
-							}
-						).content;
-						if (content?.parts && Array.isArray(content.parts)) {
-							const textParts = content.parts
-								.filter(
-									(part) => part && typeof part === "object" && "text" in part
-								)
-								.map((part) => (part as { text: string }).text);
-							if (textParts.length > 0) {
-								text = textParts.join("");
-							}
-						}
+				// Check for blocking
+				if (
+					response &&
+					typeof response === "object" &&
+					"promptFeedback" in response
+				) {
+					const promptFeedback = (
+						response as { promptFeedback: { blockReason?: string } }
+					).promptFeedback;
+					if (promptFeedback?.blockReason) {
+						throw new Error(
+							`Response was blocked: ${promptFeedback.blockReason}`
+						);
 					}
 				}
+
+				// Check for token limit
+				if (
+					response &&
+					typeof response === "object" &&
+					"candidates" in response
+				) {
+					const candidates = (response as { candidates: unknown[] }).candidates;
+					if (Array.isArray(candidates) && candidates.length > 0) {
+						const firstCandidate = candidates[0];
+						if (
+							firstCandidate &&
+							typeof firstCandidate === "object" &&
+							"finishReason" in firstCandidate
+						) {
+							const finishReason = (firstCandidate as { finishReason: string })
+								.finishReason;
+							if (finishReason === "MAX_TOKENS") {
+								throw new Error(
+									"Response hit the maximum token limit. Please increase maxOutputTokens in the configuration."
+								);
+							}
+						}
+
+						// Extract text from candidate
+						if (
+							firstCandidate &&
+							typeof firstCandidate === "object" &&
+							"content" in firstCandidate
+						) {
+							const content = (
+								firstCandidate as {
+									content: { parts?: Array<{ text?: string }> };
+								}
+							).content;
+							if (content?.parts && Array.isArray(content.parts)) {
+								const textParts = content.parts
+									.filter(
+										(part) => part && typeof part === "object" && "text" in part
+									)
+									.map((part) => (part as { text: string }).text);
+								if (textParts.length > 0) {
+									text = textParts.join("");
+								}
+							}
+						}
+					}
+				}
+
+				// Fallback to text() method
+				if (
+					!text &&
+					response &&
+					typeof response === "object" &&
+					"text" in response &&
+					typeof (response as { text: () => string }).text === "function"
+				) {
+					text = (response as { text: () => string }).text();
+				}
+			}
+		} catch (apiError) {
+			console.error(`[GeminiService] Direct SDK API error:`, apiError);
+
+			// Check for rate limit error (429)
+			if (isRateLimitError(apiError)) {
+				throw new Error(
+					`Rate limit exceeded (429). You've made too many requests to "${cleanModelName}". Please wait a moment before trying again. If this persists, try using a different model like "gemini-1.5-flash" which may have higher rate limits.`
+				);
 			}
 
-			// Fallback to text() method
+			// Check for model-specific errors
 			if (
-				!text &&
-				response &&
-				typeof response === "object" &&
-				"text" in response &&
-				typeof (response as { text: () => string }).text === "function"
+				apiError instanceof Error &&
+				(apiError.message.includes("404") ||
+					apiError.message.includes("not found") ||
+					apiError.message.includes("Model") ||
+					apiError.message.toLowerCase().includes("invalid model") ||
+					apiError.message.includes("does not exist"))
 			) {
-				text = (response as { text: () => string }).text();
+				throw new Error(
+					`Model "${cleanModelName}" is not available or not found. Please check if the model name is correct and available for your API key. Common model names: gemini-1.5-flash, gemini-1.5-pro, gemini-2.0-flash-exp. Error: ${apiError.message}`
+				);
 			}
+
+			throw apiError;
 		}
 
 		if (!text || text.trim().length === 0) {
@@ -233,6 +410,10 @@ export class GeminiService {
 	}
 
 	async sendMessage(message: string): Promise<string> {
+		console.log(
+			`[GeminiService] sendMessage called - Using model: ${this.modelName}`
+		);
+
 		if (
 			!this.apiKey ||
 			typeof this.apiKey !== "string" ||
@@ -267,6 +448,30 @@ export class GeminiService {
 		try {
 			response = await this.model.invoke(messages);
 		} catch (invokeError) {
+			console.error(`[GeminiService] LangChain invoke error:`, invokeError);
+
+			// Check for rate limit error (429)
+			if (isRateLimitError(invokeError)) {
+				this.chatHistory.pop();
+				throw new Error(
+					`Rate limit exceeded (429). You've made too many requests. Please wait a moment before trying again. If this persists, try using a different model like "gemini-1.5-flash" which may have higher rate limits.`
+				);
+			}
+
+			// Check if it's a model not found error
+			if (
+				invokeError instanceof Error &&
+				(invokeError.message.includes("404") ||
+					invokeError.message.includes("not found") ||
+					invokeError.message.includes("Model") ||
+					invokeError.message.toLowerCase().includes("invalid model"))
+			) {
+				this.chatHistory.pop();
+				throw new Error(
+					`Model "${this.modelName}" is not available or not found. Please check if the model name is correct and available for your API key. Error: ${invokeError.message}`
+				);
+			}
+
 			if (
 				invokeError instanceof Error &&
 				invokeError.message.includes(
@@ -274,10 +479,34 @@ export class GeminiService {
 				)
 			) {
 				try {
+					console.log(`[GeminiService] Falling back to direct SDK...`);
 					response = await this.invokeWithDirectSDK(messages);
-				} catch {
+				} catch (directSDKError) {
+					console.error(`[GeminiService] Direct SDK error:`, directSDKError);
 					this.chatHistory.pop();
-					throw invokeError;
+
+					// Check for rate limit error (429)
+					if (isRateLimitError(directSDKError)) {
+						this.chatHistory.pop();
+						throw new Error(
+							`Rate limit exceeded (429). You've made too many requests. Please wait a moment before trying again. If this persists, try using a different model like "gemini-1.5-flash" which may have higher rate limits.`
+						);
+					}
+
+					// Check if it's a model error
+					if (
+						directSDKError instanceof Error &&
+						(directSDKError.message.includes("404") ||
+							directSDKError.message.includes("not found") ||
+							directSDKError.message.includes("Model") ||
+							directSDKError.message.toLowerCase().includes("invalid model"))
+					) {
+						throw new Error(
+							`Model "${this.modelName}" is not available or not found. Please check if the model name is correct and available for your API key. Error: ${directSDKError.message}`
+						);
+					}
+
+					throw directSDKError;
 				}
 			} else {
 				this.chatHistory.pop();
@@ -324,36 +553,107 @@ export class GeminiService {
 
 	static async listAvailableModels(apiKey: string): Promise<string[]> {
 		try {
-			if (!apiKey) return [];
+			if (!apiKey) {
+				console.log("[GeminiService] listAvailableModels: No API key provided");
+				return [];
+			}
 
-			const genAI = new GoogleGenerativeAI(apiKey);
-			// @ts-expect-error - listModels may not be in type definitions but exists at runtime
-			const response = await genAI.listModels();
+			console.log(
+				"[GeminiService] Fetching available models from Gemini API..."
+			);
+
+			// Use the Gemini API REST endpoint to list models
+			const response = await fetch(
+				`https://generativelanguage.googleapis.com/v1beta/models?key=${apiKey}`,
+				{
+					method: "GET",
+					headers: {
+						"Content-Type": "application/json",
+					},
+				}
+			);
+
+			if (!response.ok) {
+				const errorText = await response.text();
+				console.error("[GeminiService] API error:", response.status, errorText);
+				throw new Error(
+					`Failed to fetch models: ${response.status} ${errorText}`
+				);
+			}
+
+			const data = await response.json();
+			console.log("[GeminiService] API response:", data);
 
 			const modelNames: string[] = [];
-			if (response.models && Array.isArray(response.models)) {
-				response.models.forEach((model: { name?: string }) => {
+			if (data && data.models && Array.isArray(data.models)) {
+				data.models.forEach((model: { name?: string }) => {
 					if (model.name) {
+						// Extract model name from "models/gemini-1.5-flash" format
 						const name = model.name.replace(/^models\//, "");
-						if (name && !modelNames.includes(name)) {
+						// Only include Gemini models (filter out other model types)
+						// Exclude preview, experimental, exp, latest, image, embedding, and 001 models
+						if (
+							name &&
+							name.startsWith("gemini-") &&
+							!name.includes("preview") &&
+							!name.includes("experimental") &&
+							!name.includes("-exp") &&
+							!name.includes("latest") &&
+							!name.includes("image") &&
+							!name.includes("embedding") &&
+							!name.includes("embed") &&
+							!name.includes("001") &&
+							!modelNames.includes(name)
+						) {
 							modelNames.push(name);
 						}
 					}
 				});
 			}
+
+			// Sort models: newer versions first, then by type (pro before flash)
+			modelNames.sort((a, b) => {
+				// Extract version numbers for comparison
+				const getVersion = (name: string) => {
+					const match = name.match(/gemini-(\d+)\.(\d+)/);
+					return match ? parseFloat(`${match[1]}.${match[2]}`) : 0;
+				};
+				const versionA = getVersion(a);
+				const versionB = getVersion(b);
+
+				if (versionB !== versionA) {
+					return versionB - versionA; // Higher version first
+				}
+
+				// If same version, prefer pro over flash
+				if (a.includes("pro") && !b.includes("pro")) return -1;
+				if (!a.includes("pro") && b.includes("pro")) return 1;
+
+				return a.localeCompare(b);
+			});
+
+			console.log("[GeminiService] Found models:", modelNames);
 			return modelNames;
-		} catch {
+		} catch (error) {
+			console.error("[GeminiService] listAvailableModels error:", error);
 			return [];
 		}
 	}
 
 	updateConfig(config: Partial<GeminiConfig>): void {
 		if (config.apiKey) this.apiKey = config.apiKey;
-		if (config.modelName) this.modelName = config.modelName;
+		if (config.modelName) {
+			this.modelName = config.modelName;
+			console.log(`[GeminiService] Model updated to: ${this.modelName}`);
+		}
 		if (config.temperature !== undefined) this.temperature = config.temperature;
 		if (config.maxTokens !== undefined) this.maxTokens = config.maxTokens;
 
 		this.model = this.createModel();
+	}
+
+	getModelName(): string {
+		return this.modelName;
 	}
 
 	async generateSVGLogo(description: string): Promise<string> {
@@ -361,11 +661,29 @@ export class GeminiService {
 		this.chatHistory = [];
 
 		try {
-			const response = await this.sendMessage(
-				createLogoGenerationPrompt(description)
-			);
+			// Format the prompt template with the description
+			const formattedPrompt = await this.logoGenerationPrompt.formatMessages({
+				description: description.trim(),
+			});
+
+			// Convert LangChain messages to our format for sendMessage
+			const promptText = formattedPrompt
+				.map((msg) => {
+					if (msg.getType() === "system") {
+						return `[System]: ${msg.content}`;
+					} else if (msg.getType() === "human") {
+						return msg.content;
+					} else if (msg.getType() === "ai") {
+						return `[Assistant]: ${msg.content}`;
+					}
+					return msg.content;
+				})
+				.join("\n\n");
+
+			const response = await this.sendMessage(promptText);
 			this.chatHistory = previousHistory;
-			return extractSVGFromResponse(response);
+			// Use the output parser to extract SVG
+			return await this.svgOutputParser.parse(response);
 		} catch (error) {
 			this.chatHistory = previousHistory;
 			throw error;
@@ -380,11 +698,30 @@ export class GeminiService {
 		this.chatHistory = [];
 
 		try {
-			const response = await this.sendMessage(
-				createLogoRefinementPrompt(currentSVG, refinementRequest)
-			);
+			// Format the refinement prompt template
+			const formattedPrompt = await this.logoRefinementPrompt.formatMessages({
+				currentSVG: currentSVG.trim(),
+				refinementRequest: refinementRequest.trim(),
+			});
+
+			// Convert LangChain messages to our format for sendMessage
+			const promptText = formattedPrompt
+				.map((msg) => {
+					if (msg.getType() === "system") {
+						return `[System]: ${msg.content}`;
+					} else if (msg.getType() === "human") {
+						return msg.content;
+					} else if (msg.getType() === "ai") {
+						return `[Assistant]: ${msg.content}`;
+					}
+					return msg.content;
+				})
+				.join("\n\n");
+
+			const response = await this.sendMessage(promptText);
 			this.chatHistory = previousHistory;
-			return extractSVGFromResponse(response);
+			// Use the output parser to extract SVG
+			return await this.svgOutputParser.parse(response);
 		} catch (error) {
 			this.chatHistory = previousHistory;
 			throw error;
