@@ -1,354 +1,218 @@
-import { useEffect, useRef, useState } from "react";
+import { KeyboardEvent } from "react";
+import { useLogoGenerator } from "../hooks/useLogoGenerator";
 import { GeminiService } from "../services/geminiService";
+import { downloadSVG } from "../utils/svgUtils";
+import { Button, EmptyState, ErrorMessage, LoadingSpinner } from "./ui";
 
 interface LogoGeneratorProps {
 	geminiService: GeminiService;
 }
 
 export default function LogoGenerator({ geminiService }: LogoGeneratorProps) {
-	const [prompt, setPrompt] = useState("");
-	const [currentSVG, setCurrentSVG] = useState<string | null>(null);
-	const [isGenerating, setIsGenerating] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	const [refinementPrompt, setRefinementPrompt] = useState("");
-	const [isRefining, setIsRefining] = useState(false);
-	const [svgUrl, setSvgUrl] = useState<string | null>(null);
-	const svgContainerRef = useRef<HTMLDivElement>(null);
-
-	// Create blob URL for SVG preview
-	useEffect(() => {
-		if (currentSVG) {
-			const blob = new Blob([currentSVG], { type: "image/svg+xml" });
-			const url = URL.createObjectURL(blob);
-			setSvgUrl(url);
-
-			// Cleanup previous URL
-			return () => {
-				URL.revokeObjectURL(url);
-			};
-		} else {
-			setSvgUrl(null);
-		}
-	}, [currentSVG]);
-
-	const handleGenerate = async () => {
-		if (!prompt.trim() || isGenerating) return;
-
-		setIsGenerating(true);
-		setError(null);
-		setCurrentSVG(null);
-
-		try {
-			const svgCode = await geminiService.generateSVGLogo(prompt.trim());
-			setCurrentSVG(svgCode);
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to generate logo");
-		} finally {
-			setIsGenerating(false);
-		}
-	};
-
-	const handleRefine = async () => {
-		if (!refinementPrompt.trim() || !currentSVG || isRefining) return;
-
-		setIsRefining(true);
-		setError(null);
-
-		try {
-			const svgCode = await geminiService.refineSVGLogo(
-				currentSVG,
-				refinementPrompt.trim()
-			);
-			setCurrentSVG(svgCode);
-			setRefinementPrompt("");
-		} catch (err) {
-			setError(err instanceof Error ? err.message : "Failed to refine logo");
-		} finally {
-			setIsRefining(false);
-		}
-	};
+	const {
+		prompt,
+		setPrompt,
+		currentSVG,
+		isGenerating,
+		isRefining,
+		error,
+		refinementPrompt,
+		setRefinementPrompt,
+		svgUrl,
+		generate,
+		refine,
+		clear,
+	} = useLogoGenerator(geminiService);
 
 	const handleDownload = () => {
-		if (!currentSVG) return;
-
-		const blob = new Blob([currentSVG], { type: "image/svg+xml" });
-		const url = URL.createObjectURL(blob);
-		const link = document.createElement("a");
-		link.href = url;
-		link.download = `logo-${Date.now()}.svg`;
-		document.body.appendChild(link);
-		link.click();
-		document.body.removeChild(link);
-		URL.revokeObjectURL(url);
+		if (currentSVG) {
+			downloadSVG(currentSVG);
+		}
 	};
 
-	const handleKeyPress = (e: React.KeyboardEvent<HTMLTextAreaElement>) => {
+	const handleKeyPress = (e: KeyboardEvent<HTMLTextAreaElement>) => {
 		if (e.key === "Enter" && !e.shiftKey) {
 			e.preventDefault();
 			if (currentSVG) {
-				handleRefine();
+				refine();
 			} else {
-				handleGenerate();
+				generate();
 			}
 		}
 	};
 
 	return (
-		<div className="flex flex-col h-full max-w-7xl mx-auto">
-			{/* Header */}
-			<div className="bg-gradient-to-r from-purple-600 via-pink-600 to-red-600 text-white p-6 rounded-t-lg shadow-lg">
-				<div className="flex justify-between items-center">
-					<div>
-						<h1 className="text-3xl font-bold mb-1">SVG Logo Generator</h1>
-						<p className="text-sm opacity-90">
-							Powered by Gemini AI • Generate beautiful SVG logos from text
+		<div className="flex flex-col">
+			{/* Header - Professional Design Experiment */}
+			<div className="mb-16">
+				{/* Experiment: Hero with Process Steps (Product Hunt/Indie Hackers style) */}
+				<div className="max-w-4xl space-y-10">
+					<div className="space-y-6">
+						<div className="flex items-center gap-3">
+							<div className="h-px w-12 bg-gradient-to-r from-indigo-500 to-transparent"></div>
+							<span className="text-sm font-semibold text-indigo-600 uppercase tracking-wider">
+								AI Logo Generator
+							</span>
+						</div>
+
+						<h1 className="text-5xl md:text-6xl lg:text-7xl font-extrabold text-gray-900 leading-[1.1] tracking-tight">
+							From idea to
+							<br />
+							<span className="gradient-text-vibrant">iconic logo</span>
+						</h1>
+
+						<p className="text-xl text-gray-600 leading-relaxed max-w-2xl">
+							The fastest way to create professional logos as SVG files.
 						</p>
+					</div>
+
+					{/* Process steps */}
+					<div className="grid md:grid-cols-3 gap-6 pt-6 border-t border-gray-200">
+						<div className="space-y-2">
+							<div className="flex items-center gap-3">
+								<div className="w-8 h-8 rounded-full bg-indigo-100 flex items-center justify-center">
+									<span className="text-sm font-bold text-indigo-600">1</span>
+								</div>
+								<h3 className="font-semibold text-gray-900">Describe</h3>
+							</div>
+							<p className="text-sm text-gray-600 pl-11">
+								Explain your vision for a logo
+							</p>
+						</div>
+
+						<div className="space-y-2">
+							<div className="flex items-center gap-3">
+								<div className="w-8 h-8 rounded-full bg-purple-100 flex items-center justify-center">
+									<span className="text-sm font-bold text-purple-600">2</span>
+								</div>
+								<h3 className="font-semibold text-gray-900">Generate</h3>
+							</div>
+							<p className="text-sm text-gray-600 pl-11">
+								AI creates your logo in seconds
+							</p>
+						</div>
+
+						<div className="space-y-2">
+							<div className="flex items-center gap-3">
+								<div className="w-8 h-8 rounded-full bg-pink-100 flex items-center justify-center">
+									<span className="text-sm font-bold text-pink-600">3</span>
+								</div>
+								<h3 className="font-semibold text-gray-900">Refine</h3>
+							</div>
+							<p className="text-sm text-gray-600 pl-11">
+								Iterate until it's perfect
+							</p>
+						</div>
 					</div>
 				</div>
 			</div>
 
-			{/* Main Content */}
-			<div className="flex-1 flex flex-col lg:flex-row gap-4 p-4 bg-gray-50 overflow-hidden">
-				{/* Preview Area */}
-				<div className="flex-1 flex flex-col bg-white rounded-lg shadow-lg overflow-hidden">
-					<div className="p-4 border-b border-gray-200 bg-gray-50">
-						<h2 className="text-lg font-semibold text-gray-800">Preview</h2>
-					</div>
-					<div
-						ref={svgContainerRef}
-						className="flex-1 flex items-center justify-center p-8 bg-gradient-to-br from-gray-50 to-gray-100 overflow-auto"
-					>
-						{isGenerating && (
-							<div className="flex flex-col items-center justify-center space-y-4">
-								<div className="relative w-16 h-16">
-									<div className="absolute inset-0 border-4 border-purple-200 rounded-full"></div>
-									<div className="absolute inset-0 border-4 border-purple-600 rounded-full border-t-transparent animate-spin"></div>
+			<div className="flex flex-col lg:flex-row gap-6 items-start">
+				{/* Preview Panel */}
+				<div className="flex-1 flex flex-col">
+					<div className="glass shadow-2xl rounded-2xl overflow-hidden">
+						<div
+							className="flex items-center justify-center p-8 bg-gradient-to-br from-white to-gray-50 relative"
+							style={{ height: "calc(100vh - 300px)", minHeight: "500px" }}
+						>
+							{isGenerating && (
+								<LoadingSpinner message="Generating your logo..." />
+							)}
+							{isRefining && currentSVG && (
+								<div className="absolute inset-0 flex items-center justify-center bg-white/90 backdrop-blur-sm z-10">
+									<LoadingSpinner message="Refining logo..." size="md" />
 								</div>
-								<p className="text-gray-600 font-medium">
-									Generating your logo...
-								</p>
-								<p className="text-sm text-gray-500">{prompt}</p>
-							</div>
-						)}
-
-						{isRefining && currentSVG && (
-							<div className="absolute inset-0 flex items-center justify-center bg-white/80 backdrop-blur-sm z-10">
-								<div className="flex flex-col items-center space-y-3">
-									<div className="relative w-12 h-12">
-										<div className="absolute inset-0 border-4 border-pink-200 rounded-full"></div>
-										<div className="absolute inset-0 border-4 border-pink-600 rounded-full border-t-transparent animate-spin"></div>
-									</div>
-									<p className="text-gray-700 font-medium">Refining logo...</p>
-								</div>
-							</div>
-						)}
-
-						{!isGenerating && currentSVG && svgUrl && (
-							<div className="relative w-full h-full flex items-center justify-center">
+							)}
+							{!isGenerating && currentSVG && svgUrl && (
 								<img
 									src={svgUrl}
 									alt="Generated logo"
-									className="max-w-full max-h-full object-contain"
-									style={{
-										maxWidth: "100%",
-										maxHeight: "100%",
-										width: "auto",
-										height: "auto",
-									}}
+									className="max-w-[calc(100%-48px)] max-h-[calc(100%-48px)] w-auto h-auto object-contain drop-shadow-lg"
 								/>
-							</div>
-						)}
-
-						{!isGenerating && !currentSVG && (
-							<div className="flex flex-col items-center justify-center text-center space-y-4 text-gray-400">
-								<svg
-									className="w-24 h-24"
-									fill="none"
-									stroke="currentColor"
-									viewBox="0 0 24 24"
-								>
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={1.5}
-										d="M4 16l4.586-4.586a2 2 0 012.828 0L16 16m-2-2l1.586-1.586a2 2 0 012.828 0L20 14m-6-6h.01M6 20h12a2 2 0 002-2V6a2 2 0 00-2-2H6a2 2 0 00-2 2v12a2 2 0 002 2z"
-									/>
-								</svg>
-								<div>
-									<p className="text-lg font-medium text-gray-500">
-										Your logo will appear here
-									</p>
-									<p className="text-sm mt-2">
-										Describe the logo you want to generate
-									</p>
-								</div>
-							</div>
-						)}
+							)}
+							{!isGenerating && !currentSVG && <EmptyState />}
+						</div>
 					</div>
-
-					{/* Action Buttons */}
 					{currentSVG && (
-						<div className="p-4 border-t border-gray-200 bg-gray-50 flex gap-2">
-							<button
-								onClick={handleDownload}
-								className="flex-1 px-4 py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg hover:from-purple-700 hover:to-pink-700 transition-all font-medium shadow-md hover:shadow-lg flex items-center justify-center gap-2"
-							>
-								<svg
-									className="w-5 h-5"
-									fill="none"
-									stroke="currentColor"
-									viewBox="0 0 24 24"
-								>
-									<path
-										strokeLinecap="round"
-										strokeLinejoin="round"
-										strokeWidth={2}
-										d="M4 16v1a3 3 0 003 3h10a3 3 0 003-3v-1m-4-4l-4 4m0 0l-4-4m4 4V4"
-									/>
-								</svg>
+						<div className="mt-4 flex gap-3">
+							<Button onClick={handleDownload} className="flex-1 shadow-lg">
 								Download SVG
-							</button>
-							<button
-								onClick={() => {
-									setCurrentSVG(null);
-									setPrompt("");
-									setRefinementPrompt("");
-								}}
-								className="px-4 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors font-medium"
-							>
+							</Button>
+							<Button onClick={clear} variant="secondary" className="shadow-md">
 								Clear
-							</button>
+							</Button>
 						</div>
 					)}
 				</div>
 
 				{/* Input Panel */}
-				<div className="w-full lg:w-96 flex flex-col bg-white rounded-lg shadow-lg overflow-hidden">
-					<div className="p-4 border-b border-gray-200 bg-gray-50">
-						<h2 className="text-lg font-semibold text-gray-800">
-							{currentSVG ? "Refine Logo" : "Generate Logo"}
-						</h2>
-					</div>
+				<div className="w-full lg:w-96 flex flex-col">
+					<div className="glass shadow-2xl rounded-2xl px-6 pt-6 pb-1.5">
+						<div className="flex-1 flex flex-col space-y-4">
+							{error && <ErrorMessage message={error} />}
 
-					<div className="flex-1 flex flex-col p-4 space-y-4 overflow-auto">
-						{error && (
-							<div className="bg-red-50 border-l-4 border-red-500 text-red-700 px-4 py-3 rounded-lg">
-								<p className="text-sm font-medium">{error}</p>
-							</div>
-						)}
-
-						{!currentSVG ? (
-							<>
-								<div>
-									<label className="block text-sm font-medium text-gray-700 mb-2">
-										Describe your logo
-									</label>
-									<textarea
-										value={prompt}
-										onChange={(e) => setPrompt(e.target.value)}
-										onKeyPress={handleKeyPress}
-										placeholder="e.g., A modern tech company logo with a geometric mountain and gradient colors"
-										className="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
-										rows={6}
-										disabled={isGenerating}
-									/>
-									<p className="text-xs text-gray-500 mt-1">
-										Be specific about colors, shapes, style, and theme
-									</p>
-								</div>
-
-								<button
-									onClick={handleGenerate}
-									disabled={isGenerating || !prompt.trim()}
-									className="w-full px-6 py-3 bg-gradient-to-r from-purple-600 to-pink-600 text-white rounded-lg hover:from-purple-700 hover:to-pink-700 disabled:from-gray-400 disabled:to-gray-400 disabled:cursor-not-allowed transition-all font-medium shadow-md hover:shadow-lg flex items-center justify-center gap-2"
-								>
-									{isGenerating ? (
-										<>
-											<div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-											Generating...
-										</>
-									) : (
-										<>
-											<svg
-												className="w-5 h-5"
-												fill="none"
-												stroke="currentColor"
-												viewBox="0 0 24 24"
-											>
-												<path
-													strokeLinecap="round"
-													strokeLinejoin="round"
-													strokeWidth={2}
-													d="M13 10V3L4 14h7v7l9-11h-7z"
-												/>
-											</svg>
-											Generate Logo
-										</>
-									)}
-								</button>
-							</>
-						) : (
-							<>
-								<div>
-									<label className="block text-sm font-medium text-gray-700 mb-2">
-										Refine your logo
-									</label>
-									<textarea
-										value={refinementPrompt}
-										onChange={(e) => setRefinementPrompt(e.target.value)}
-										onKeyPress={handleKeyPress}
-										placeholder="e.g., Make it more colorful, change the shape, add a border"
-										className="w-full p-3 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-500 resize-none"
-										rows={6}
-										disabled={isRefining}
-									/>
-									<p className="text-xs text-gray-500 mt-1">
-										Describe how you want to modify the current logo
-									</p>
-								</div>
-
-								<button
-									onClick={handleRefine}
-									disabled={isRefining || !refinementPrompt.trim()}
-									className="w-full px-6 py-3 bg-gradient-to-r from-pink-600 to-purple-600 text-white rounded-lg hover:from-pink-700 hover:to-purple-700 disabled:from-gray-400 disabled:to-gray-400 disabled:cursor-not-allowed transition-all font-medium shadow-md hover:shadow-lg flex items-center justify-center gap-2"
-								>
-									{isRefining ? (
-										<>
-											<div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-											Refining...
-										</>
-									) : (
-										<>
-											<svg
-												className="w-5 h-5"
-												fill="none"
-												stroke="currentColor"
-												viewBox="0 0 24 24"
-											>
-												<path
-													strokeLinecap="round"
-													strokeLinejoin="round"
-													strokeWidth={2}
-													d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-												/>
-											</svg>
-											Refine Logo
-										</>
-									)}
-								</button>
-
-								<button
-									onClick={() => {
-										setCurrentSVG(null);
-										setPrompt("");
-										setRefinementPrompt("");
-									}}
-									className="w-full px-6 py-3 bg-gray-200 text-gray-700 rounded-lg hover:bg-gray-300 transition-colors font-medium"
-								>
-									Generate New Logo
-								</button>
-							</>
-						)}
+							{!currentSVG ? (
+								<>
+									<div>
+										<label className="block text-sm font-semibold text-gray-700 mb-2">
+											Logo Description
+										</label>
+										<textarea
+											value={prompt}
+											onChange={(e) => setPrompt(e.target.value)}
+											onKeyPress={handleKeyPress}
+											placeholder="Describe your logo... e.g., A modern tech company logo with a geometric mountain"
+											className="w-full p-4 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 resize-none text-sm text-gray-900 placeholder:text-gray-400 bg-white transition-all shadow-sm"
+											rows={6}
+											disabled={isGenerating}
+										/>
+									</div>
+									<div>
+										<Button
+											onClick={generate}
+											disabled={isGenerating || !prompt.trim()}
+											className="w-full shadow-lg mb-1 text-[16px]"
+										>
+											{isGenerating ? "Generating..." : "Generate Logo"}
+										</Button>
+										<p className="text-center text-[10px] text-gray-400">
+											Powered by Gemini AI
+										</p>
+									</div>
+								</>
+							) : (
+								<>
+									<div>
+										<label className="block text-sm font-semibold text-gray-700 mb-2">
+											Refinement Instructions
+										</label>
+										<textarea
+											value={refinementPrompt}
+											onChange={(e) => setRefinementPrompt(e.target.value)}
+											onKeyPress={handleKeyPress}
+											placeholder="Describe how to refine... e.g., Make it more colorful, change the shape"
+											className="w-full p-4 border-2 border-gray-200 rounded-xl focus:outline-none focus:border-indigo-400 focus:ring-2 focus:ring-indigo-200 resize-none text-sm text-gray-900 placeholder:text-gray-400 bg-white transition-all shadow-sm"
+											rows={6}
+											disabled={isRefining}
+										/>
+									</div>
+									<Button
+										onClick={refine}
+										disabled={isRefining || !refinementPrompt.trim()}
+										className="w-full shadow-lg"
+									>
+										{isRefining ? "Refining..." : "Refine Logo"}
+									</Button>
+									<Button
+										onClick={clear}
+										variant="secondary"
+										className="w-full shadow-md"
+									>
+										Start Over
+									</Button>
+								</>
+							)}
+						</div>
 					</div>
 				</div>
 			</div>
